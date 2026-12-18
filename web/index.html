@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<title>Ictus · conducting coach</title>
+<link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+</head>
+<body>
+<div id="stage">
+  <video id="video" playsinline muted></video>
+  <canvas id="overlay"></canvas>
+</div>
+
+<!-- Start screen -->
+<section id="startScreen" class="screen">
+  <div class="brand">
+    <div class="logo"><svg viewBox="0 0 64 64"><path d="M6 14 C 18 62, 46 62, 58 14" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><circle cx="32" cy="49" r="6" fill="currentColor"/></svg></div>
+    <h1>Ictus</h1>
+    <p>Live feedback on how your beat hand moves with the metronome.<br>Ideal: the speed of a ball swinging in a bowl, fastest exactly on the click.</p>
+  </div>
+  <div class="startButtons">
+    <button id="btnLive" class="primary">Start camera</button>
+    <label class="secondary fileBtn">Analyze a video<input id="fileInput" type="file" accept="video/*" hidden></label>
+  </div>
+  <p id="loadStatus" class="muted small">Loading tracking model…</p>
+</section>
+
+<!-- Live HUD -->
+<section id="hud" class="hidden">
+  <header class="topbar glass">
+    <div class="tempo">
+      <button id="bpmDown" class="icon">−</button>
+      <div class="bpmBox"><span id="bpmVal">60</span><small>BPM</small></div>
+      <button id="bpmUp" class="icon">+</button>
+    </div>
+    <div id="beatDots" class="beatDots"></div>
+    <div class="topRight">
+      <button id="btnMetro" class="pill on">Click on</button>
+      <button id="btnShape" class="pill">Ideal: swing</button>
+      <button id="btnHand" class="pill">Hand: right</button>
+      <button id="btnClose" class="icon">✕</button>
+    </div>
+  </header>
+
+  <aside class="scorePanel glass">
+    <div class="ring">
+      <svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" class="ringBg"/><circle id="ringFg" cx="60" cy="60" r="52" class="ringFg"/></svg>
+      <div class="ringText"><span id="scoreVal">–</span><small>match</small></div>
+    </div>
+    <div class="stat"><small>Last beat</small><span id="lastBeat">–</span></div>
+    <div class="stat"><small>Timing <span class="muted">(+ late)</span></small><span id="timing">–</span></div>
+    <div class="stat"><small>Beats</small><span id="beatCount">0</span></div>
+  </aside>
+
+  <div class="chartPanel glass">
+    <canvas id="miniChart"></canvas>
+    <div class="legend"><span class="lg target"></span>ideal speed <span class="lg meas"></span>your hand</div>
+  </div>
+
+  <footer class="bottombar">
+    <div id="perf" class="muted small mono"></div>
+    <button id="btnRec" class="recBtn" aria-label="Record"><span></span></button>
+    <div id="recTime" class="muted small mono"></div>
+  </footer>
+</section>
+
+<!-- Analysis -->
+<section id="analysis" class="hidden">
+  <div class="anaInner">
+    <header class="anaHead">
+      <h2>Session analysis</h2>
+      <div class="anaActions">
+        <button id="btnExport" class="pill">Export CSV</button>
+        <button id="btnAnaClose" class="icon">✕</button>
+      </div>
+    </header>
+    <div class="anaShapes" id="anaShapes"></div>
+    <div class="anaSummary" id="anaSummary"></div>
+    <div class="anaBody">
+      <div class="anaVideoWrap"><video id="playback" playsinline controls></video><canvas id="pbOverlay"></canvas></div>
+      <div class="anaCharts">
+        <h3>Match per beat <small class="muted">tap a bar to jump there</small></h3>
+        <canvas id="timeline"></canvas>
+        <h3>Timing per beat <small class="muted">speed peak vs click, ms (+ = late)</small></h3>
+        <canvas id="offsetChart"></canvas>
+        <h3 id="detailTitle">Beat detail</h3>
+        <canvas id="detailChart"></canvas>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div id="toast" class="toast hidden"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
