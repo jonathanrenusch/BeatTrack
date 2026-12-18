@@ -68,7 +68,7 @@ The app is static files in `web/` (`@mediapipe/tasks-vision` npm package (versio
 no internet needed after loading). The camera needs a secure context:
 
 * **Mac**: `cd web && python3 -m http.server 8000`, then open <http://localhost:8000> in Chrome or Safari.
-* **iPhone**: open the HTTPS link (Netlify, deployed from this private repo via `netlify.toml`) in **Safari**, allow the camera, then Share → *Add to Home Screen*.
+* **iPhone**: open https://jonathanrenusch.github.io/BeatTrack/ (GitHub Pages, deployed by `.github/workflows/pages.yml` on every push to main) in **Safari**, allow the camera, then Share → *Add to Home Screen*.
   The icon then launches it full-screen like an app. If the click is silent, switch the iPhone out of
   silent mode and turn the volume up.
 
