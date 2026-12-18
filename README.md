@@ -1,4 +1,4 @@
-# BeatTrack (app name: Ictus)
+# BeatTrack (app name: TrackBeat)
 
 Live feedback for a conductor: the phone's selfie camera tracks the beat hand, a built-in metronome sets the
 tempo, and every beat gets a score for how well the hand's **speed** follows the ideal profile.

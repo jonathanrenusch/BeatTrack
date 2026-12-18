@@ -1,4 +1,4 @@
-// Ictus: live conducting feedback.
+// TrackBeat: live conducting feedback.
 // Ideal movement: speed of a ball oscillating in a parabolic bowl, small-swing limit:
 //   target speed / peak speed = |cos(pi * (t - t_click) / T_beat)|  (fastest exactly on the click)
 import { FilesetResolver, PoseLandmarker } from './vendor/vision_bundle.mjs';
@@ -608,7 +608,7 @@ function exportCSV() {
   s.results.forEach((r, i) => { const row = [i + 1, ((r.t - s.t0) / 1000).toFixed(3), r.liveShape, r.liveHand];
     for (const h of ['R', 'L']) for (const k of SHAPE_KEYS) row.push(r[h].still ? '' : f(r[h].by[k].match, 1), r[h].still ? '' : f(r[h].by[k].offsetMs, 0));
     rows.push(row.join(',')); });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv' })); a.download = 'ictus_beats.csv'; a.click();
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv' })); a.download = 'trackbeat_beats.csv'; a.click();
 }
 
 // ---------- UI wiring ----------
