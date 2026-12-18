@@ -41,6 +41,8 @@ For every click at $t_k$ with beat interval $T$, take the window $[t_k - T/2,\ t
    the speed signal by about posTau + speedTau + Δt/2; sample times are shifted back by that before comparing.
    In live mode frame times are the camera's capture timestamps where the browser reports them.
 5. Beats whose peak speed is below 0.35 shoulder widths/s count as "no movement" and are not scored.
+6. **Analysis summary**: in every stretch of continuous movement the first 2 beats (warm-up) and the last 3 beats
+   (stopping) are left out of the averages; they are drawn dashed in the per-beat chart.
 
 Both hands are tracked and scored on every beat. The top-bar button picks what the live display and the
 summary use: right (default) → left → both (average of the two). The CSV export always has both hands.

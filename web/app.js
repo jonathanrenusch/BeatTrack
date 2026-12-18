@@ -15,6 +15,8 @@ const CFG = {
   speedTau: 35,        // ms, EMA smoothing of speed
   minPeakSpeed: 0.35,  // shoulder widths / s; below this a beat counts as "no movement"
   rollN: 8,            // beats in the rolling score
+  warmupBeats: 2,      // analysis: beats ignored after the hand starts moving
+  tailBeats: 3,        // analysis: beats ignored before the hand stops
   beatsPerBar: 4,
 };
 
@@ -492,6 +494,17 @@ function toggleRec() {
 }
 
 // ---------- analysis ----------
+// Only beats inside a stretch of continuous movement count towards the summary: in every run of moving beats
+// (scored hand(s) not still) the first warmupBeats and the last tailBeats are left out (starting up, stopping).
+function markCounted(results) {
+  let i = 0;
+  while (i < results.length) {
+    if (results[i].still) { results[i].counted = false; i++; continue; }
+    let j = i; while (j < results.length && !results[j].still) j++;
+    for (let k = i; k < j; k++) results[k].counted = k >= i + CFG.warmupBeats && k < j - CFG.tailBeats;
+    i = j;
+  }
+}
 function openAnalysis(sess) {
   S.session = sess;
   if (S.mode === 'live') { Metro.stop(); }
@@ -507,12 +520,13 @@ function openAnalysis(sess) {
     sess.hand = sess.results.length ? sess.results[sess.results.length - 1].liveHand : S.handPref;
   }
   for (const r of sess.results) applyMode(r, sess.hand, sess.shape);
-  const avgFor = (k) => { let n = 0, m = 0; for (const r of sess.results) { const parts = (sess.hand === 'both' ? [r.L, r.R] : [r[sess.hand]]).filter((p) => !p.still); if (!parts.length) continue; m += parts.reduce((a, p) => a + p.by[k].match, 0) / parts.length; n++; } return n ? m / n : null; };
+  markCounted(sess.results);
+  const avgFor = (k) => { let n = 0, m = 0; for (const r of sess.results) { if (!r.counted) continue; const parts = (sess.hand === 'both' ? [r.L, r.R] : [r[sess.hand]]).filter((p) => !p.still); if (!parts.length) continue; m += parts.reduce((a, p) => a + p.by[k].match, 0) / parts.length; n++; } return n ? m / n : null; };
   const nmH = { R: 'right hand', L: 'left hand', both: 'both hands' };
   $('anaShapes').innerHTML = `<small class="muted">Ideal shape (${nmH[sess.hand]}) · tap to compare</small>` + SHAPE_KEYS.map((k) => { const a = avgFor(k);
     return `<button class="shapeTab${k === sess.shape ? ' on' : ''}" data-k="${k}"><b style="color:${colorFor(a)}">${a == null ? '–' : Math.round(a) + '%'}</b>${SHAPES[k].name}<small>${SHAPES[k].desc}</small></button>`; }).join('');
   for (const b of document.querySelectorAll('.shapeTab')) b.onclick = () => { sess.shape = b.dataset.k; openAnalysis(sess); };
-  const sc = sess.results.filter((r) => r.match != null);
+  const sc = sess.results.filter((r) => r.counted && r.match != null);
   const mean = sc.length ? sc.reduce((s, r) => s + r.match, 0) / sc.length : 0;
   const offs = sc.map((r) => r.offsetMs).sort((a, b) => a - b);
   const medOff = offs.length ? offs[Math.floor(offs.length / 2)] : 0;
@@ -550,6 +564,7 @@ function drawAnalysis(onlyCursor = false) {
     g.strokeStyle = 'rgba(255,255,255,0.12)'; g.lineWidth = dpr; for (const lv of [50, 75]) { const y = H - (lv / 100) * (H - 14 * dpr); g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
     for (const r of s.results) {
       const x = X(r.t); if (r.match == null) { g.fillStyle = 'rgba(255,255,255,0.15)'; g.fillRect(x - bw / 2, H - 4 * dpr, bw, 4 * dpr); continue; }
+      if (!r.counted) { const h = (r.match / 100) * (H - 14 * dpr); g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = dpr; g.setLineDash([3 * dpr, 3 * dpr]); g.strokeRect(x - bw / 2, H - h, bw, h); g.setLineDash([]); continue; }
       const h = (r.match / 100) * (H - 14 * dpr); g.fillStyle = colorFor(r.match); g.globalAlpha = s.sel === r ? 1 : 0.75; g.fillRect(x - bw / 2, H - h, bw, h); g.globalAlpha = 1;
       if (s.sel === r) { g.strokeStyle = '#fff'; g.lineWidth = 2 * dpr; g.strokeRect(x - bw / 2 - 2 * dpr, H - h - 2 * dpr, bw + 4 * dpr, h + 2 * dpr); }
     }
@@ -602,10 +617,10 @@ function drawPlaybackOverlay() {
 function exportCSV() {
   const s = S.session; if (!s) return;
   const f = (x, n) => (x == null ? '' : x.toFixed(n));
-  const head = ['beat', 'time_s', 'live_shape', 'live_hand'];
+  const head = ['beat', 'time_s', 'counted', 'live_shape', 'live_hand'];
   for (const h of ['right', 'left']) for (const k of SHAPE_KEYS) head.push(`${h}_${k}_match_pct`, `${h}_${k}_timing_ms`);
   const rows = [head.join(',')];
-  s.results.forEach((r, i) => { const row = [i + 1, ((r.t - s.t0) / 1000).toFixed(3), r.liveShape, r.liveHand];
+  s.results.forEach((r, i) => { const row = [i + 1, ((r.t - s.t0) / 1000).toFixed(3), r.counted ? 1 : 0, r.liveShape, r.liveHand];
     for (const h of ['R', 'L']) for (const k of SHAPE_KEYS) row.push(r[h].still ? '' : f(r[h].by[k].match, 1), r[h].still ? '' : f(r[h].by[k].offsetMs, 0));
     rows.push(row.join(',')); });
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv' })); a.download = 'trackbeat_beats.csv'; a.click();
