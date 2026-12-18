@@ -269,7 +269,7 @@ function onBeatResult(r) {
   ring.style.stroke = colorFor(roll);
   $('lastBeat').textContent = r.still ? 'still' : Math.round(r.match) + '%';
   $('lastBeat').style.color = colorFor(r.match);
-  $('timing').innerHTML = r.still ? '–' : (Math.abs(r.offsetMs) < 15 ? 'on beat' : `${r.offsetMs > 0 ? '+' : '−'}${Math.round(Math.abs(r.offsetMs))}<small>ms</small>`);
+  $('timing').innerHTML = r.still ? '–' : (Math.abs(r.offsetMs) < 15 ? 'on beat' : `${Math.round(Math.abs(r.offsetMs))}<small>ms ${r.offsetMs > 0 ? 'late' : 'early'}</small>`);
   $('beatCount').textContent = S.results.filter((x) => !x.still).length;
 }
 

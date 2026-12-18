@@ -122,3 +122,4 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .shapeTab small { color: var(--muted); font-size: 11px; }
 .shapeTab.on { border-color: var(--accent); background: rgba(94,230,200,0.10); }
 @media (max-width: 760px) { .topbar { flex-wrap: wrap; } .topRight { flex-wrap: wrap; justify-content: flex-end; } }
+.stat.col { flex-direction: column; align-items: flex-start; gap: 2px; }
