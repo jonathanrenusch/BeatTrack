@@ -30,12 +30,13 @@ const shapes = await page.evaluate(() => {
   for (const h of ['R', 'L']) for (const k of ['swing', 'bounce', 'downup']) {
     const v = res.filter((r) => !r[h].still).map((r) => r[h].by[k]);
     const m = v.map((x) => x.match), o = v.map((x) => x.offsetMs).sort((a, b) => a - b);
-    out[h + '_' + k] = { n: v.length, mean: +(m.reduce((a, b) => a + b, 0) / v.length).toFixed(1), medianOffset: o[Math.floor(o.length / 2)], within60: +(v.filter((x) => Math.abs(x.offsetMs) <= 60).length / v.length).toFixed(2) };
+    const avg = (a) => +(a.reduce((x, y) => x + y, 0) / a.length).toFixed(1); const c = res.filter((r) => !r[h].still && r.counted).map((r) => r[h].by[k]);
+    out[h + '_' + k] = { n: v.length, mean: avg(m), pos: avg(v.map((x) => x.pos)), spd: avg(v.map((x) => x.spd)), nCounted: c.length, meanCounted: avg(c.map((x) => x.match)), medianOffset: o[Math.floor(o.length / 2)], within60: +(v.filter((x) => Math.abs(x.offsetMs) <= 60).length / v.length).toFixed(2) };
   }
   return out;
 });
 console.log('SHAPES', JSON.stringify(shapes));
 const sum = await page.evaluate(() => ({ info: __S.fileInfo, results: __S.session && __S.session.results,
-  samples: __S.session && __S.session.samples.map((s) => [Math.round(s.t), +s.v.toFixed(3), s.hand, +s.hx.toFixed(4), +s.hy.toFixed(4), +s.L.v.toFixed(3), +s.R.v.toFixed(3)]) }));
+  samples: __S.session && __S.session.samples.map((s) => [Math.round(s.t), s.hand, +s.hx.toFixed(4), +s.hy.toFixed(4), +s.L.v.toFixed(3), +s.R.v.toFixed(3), +s.L.w.toFixed(3), +s.R.w.toFixed(3), +s.L.u.toFixed(3), +s.R.u.toFixed(3)]) }));
 (await import('fs')).writeFileSync(outDir + '/session.json', JSON.stringify(sum));
 await ctx.close(); await browser.close();

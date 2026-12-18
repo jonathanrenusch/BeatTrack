@@ -1,6 +1,6 @@
 // TrackBeat: live conducting feedback.
-// Ideal movement: speed of a ball oscillating in a parabolic bowl, small-swing limit:
-//   target speed / peak speed = |cos(pi * (t - t_click) / T_beat)|  (fastest exactly on the click)
+// Ideal movement: the hand's POSITION over each beat, from simple physical pictures (ball in a bowl, bouncing ball,
+// smooth down-up stroke). Per-beat score = share of the hand's movement that the ideal curve explains.
 import { FilesetResolver, PoseLandmarker } from './vendor/vision_bundle.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -12,8 +12,9 @@ const CFG = {
   model: params.get('model') === 'full' ? 'vendor/pose_landmarker_full.task' : 'vendor/pose_landmarker_lite.task',
   posTau: 20,          // ms, EMA smoothing of hand position
   minVis: 0.5,         // below this hand visibility the circle is drawn dashed (tracking continues)
-  speedTau: 35,        // ms, EMA smoothing of speed
-  minPeakSpeed: 0.35,  // shoulder widths / s; below this a beat counts as "no movement"
+  speedTau: 35,        // ms, EMA smoothing of speed (speed is used in the score only, never drawn)
+  wPos: 0.5,           // score = wPos * position match + (1 - wPos) * speed match
+  minRange: 0.12,      // shoulder widths; a beat whose hand moves less than this (up-down and sideways) is "no movement"
   rollN: 8,            // beats in the rolling score
   warmupBeats: 2,      // analysis: beats ignored after the hand starts moving
   tailBeats: 3,        // analysis: beats ignored before the hand stops
@@ -159,17 +160,19 @@ function processFrame(t, res, vw, vh) {
   }
   const hand = chooseHand(t);
   const a = T[hand];
-  S.samples.push({ t, v: a.v, hand, hx: a.x, hy: a.y, L: { x: T.L.x, y: T.L.y, v: T.L.v }, R: { x: T.R.x, y: T.R.y, v: T.R.v } });
+  // u = sideways, w = height (up = +), both in shoulder widths; x, y = image coordinates for drawing
+  const pos = (q) => ({ x: q.x, y: q.y, u: q.ax / T.shoulder, w: -q.y / T.shoulder, v: q.v });
+  S.samples.push({ t, hand, hx: a.x, hy: a.y, L: pos(T.L), R: pos(T.R) });
   S.lm = lm;
 }
 
 function chooseHand(t) {
   if (S.handPref === 'R' || S.handPref === 'L') return S.handPref;
   if (S.handPref === 'both') return 'R'; // primary hand for the playback overlay
-  // auto: the hand with more speed variation over the last 2.5 s
+  // auto: the hand with more up-down movement over the last 2.5 s
   const from = t - 2500; let sL = 0, sR = 0, sL2 = 0, sR2 = 0, n = 0;
   for (let i = S.samples.length - 1; i >= 0 && S.samples[i].t > from; i--) {
-    const s = S.samples[i]; sL += s.L.v; sR += s.R.v; sL2 += s.L.v ** 2; sR2 += s.R.v ** 2; n++;
+    const s = S.samples[i]; sL += s.L.w; sR += s.R.w; sL2 += s.L.w ** 2; sR2 += s.R.w ** 2; n++;
   }
   if (n < 10) return S.curHand || 'R';
   const vL = sL2 / n - (sL / n) ** 2, vR = sR2 / n - (sR / n) ** 2;
@@ -179,36 +182,52 @@ function chooseHand(t) {
   return S.curHand;
 }
 
-// ---------- scoring ----------
-// ---------- ideal speed shapes ----------
-// Each is speed / peak speed as a function of beat phase phi = (t - t_click) / T, periodic with period 1, click at phi = 0.
+// ---------- ideal position shapes ----------
+// phi = (t - t_click) / T. Each shape uses one coordinate (axis: 'w' = height, 'u' = sideways) and is compared over
+// a window of `span` beats centred on the click. Amplitude and offset are free: only the shape over time matters.
 const wrap = (phi) => phi - Math.round(phi);
 const SHAPES = {
-  // ball swinging through a parabolic bowl (small swing): fastest on the click, at rest half-way between clicks
-  swing: { name: 'Swing', desc: 'ball in a bowl: fastest on the click', f: (phi) => Math.abs(Math.cos(Math.PI * phi)) },
-  // ball bouncing elastically on the beat point under gravity: speed falls linearly to 0 at the apex, max at impact
-  bounce: { name: 'Bounce', desc: 'ball bouncing on the beat: sharp peak at the click', f: (phi) => 1 - 2 * Math.abs(wrap(phi)) },
-  // harmonic down-up stroke, one per beat, lowest point on the click: hand at rest on the click and at the top
-  downup: { name: 'Down-up', desc: 'down-up stroke per beat: at rest on the click', f: (phi) => Math.abs(Math.sin(2 * Math.PI * phi)) },
+  // ball rolling in a bowl: sideways position, passes the middle on the click, turns round half-way between clicks.
+  // One full swing takes 2 beats, so it is compared over 2 beats; left/right direction is free.
+  swing: { name: 'Swing', desc: 'side to side like a ball in a bowl: through the middle on the click', axis: 'u', span: 2, signFree: true, lo: -1, hi: 1,
+    f: (phi) => Math.sin(Math.PI * phi), fv: (phi) => Math.abs(Math.cos(Math.PI * phi)) },
+  // ball bouncing on the beat point under gravity: height = parabola between impacts, sharp bottom on the click
+  bounce: { name: 'Bounce', desc: 'bouncing ball: sharp low point on the click, round top between', axis: 'w', span: 1, lo: 0, hi: 1,
+    f: (phi) => { const a = Math.abs(wrap(phi)); return 4 * a * (1 - a); }, fv: (phi) => 1 - 2 * Math.abs(wrap(phi)) },
+  // harmonic down-up stroke: height = (1 - cos), rounded low point on the click
+  downup: { name: 'Down-up', desc: 'smooth down-up stroke: rounded low point on the click', axis: 'w', span: 1, lo: 0, hi: 1,
+    f: (phi) => (1 - Math.cos(2 * Math.PI * phi)) / 2, fv: (phi) => Math.abs(Math.sin(2 * Math.PI * phi)) },
 };
 const SHAPE_KEYS = Object.keys(SHAPES);
-// RMS error of a constant speed against each shape: the "no structure at all" baseline that maps to 0 %
-for (const k of SHAPE_KEYS) { let e = 0; const n = 2000; for (let i = 0; i < n; i++) e += (1 - SHAPES[k].f(i / n - 0.5)) ** 2; SHAPES[k].errConst = Math.sqrt(e / n); }
-const target = (t, tb, T, shape = S.shape) => SHAPES[shape].f((t - tb) / T);
+// fv = |d f / d phi| / max: the matching speed profile. RMS of constant speed against it = the 0 % baseline of the speed match
+for (const k of SHAPE_KEYS) { let e = 0; const n = 2000; for (let i = 0; i < n; i++) e += (1 - SHAPES[k].fv(i / n - 0.5)) ** 2; SHAPES[k].errConst = Math.sqrt(e / n); }
+// ideal value at time t near beat k (click tb); swing alternates direction every beat so the curve stays continuous
+const target = (t, tb, T, shape, k) => { const sh = SHAPES[shape]; const v = sh.f((t - tb) / T); return sh.signFree && k % 2 ? -v : v; };
+const nearestBeat = (beats, t) => { let k = -1, best = 1e12; for (let i = beats.length - 1; i >= 0; i--) { const d = Math.abs(beats[i] - t); if (d < best) { best = d; k = i; } if (beats[i] < t - 3000) break; } return k; };
 
-// The EMA filters on position and speed and the backward finite difference delay the speed signal by about
-// posTau + speedTau + dt/2. Sample times are shifted back by that delay before comparing with the clicks.
-function filterDelay(w) {
-  const dt = w.length > 1 ? (w[w.length - 1].t - w[0].t) / (w.length - 1) : 33;
-  return CFG.posTau + CFG.speedTau + dt / 2;
+// EMA position smoothing delays the hand by about posTau; speed (EMA + finite difference) by posTau + speedTau + dt/2.
+// Sample times are shifted back by that before comparing.
+const DELAY = () => CFG.posTau;
+const VDELAY = () => CFG.posTau + CFG.speedTau + 17;
+
+// correlation of m with g after removing a straight line in time from both (slow drift of the hand is not penalised)
+function detrendedCorr(ts, m, g) {
+  const n = ts.length; let st = 0; for (const t of ts) st += t; st /= n;
+  let stt = 0; for (const t of ts) stt += (t - st) ** 2;
+  const res = (y) => { let sy = 0; for (const v of y) sy += v; sy /= n; let sty = 0; for (let i = 0; i < n; i++) sty += (ts[i] - st) * (y[i] - sy);
+    const b = stt ? sty / stt : 0; return y.map((v, i) => v - sy - b * (ts[i] - st)); };
+  const mr = res(m), gr = res(g); let mg = 0, mm = 0, gg = 0;
+  for (let i = 0; i < n; i++) { mg += mr[i] * gr[i]; mm += mr[i] ** 2; gg += gr[i] ** 2; }
+  return mm > 0 && gg > 0 ? mg / Math.sqrt(mm * gg) : 0;
 }
+
 function evalBeats(now) {
   while (S.evalIdx < S.beats.length) {
     const k = S.evalIdx, tb = S.beats[k];
     const T = k + 1 < S.beats.length ? S.beats[k + 1] - tb : (k > 0 ? tb - S.beats[k - 1] : 60000 / S.bpm);
-    if (now < tb + T / 2 + CFG.posTau + CFG.speedTau + 60) break;
+    if (now < tb + T + VDELAY() + 60) break; // swing is compared over 2 beats, so wait one beat after the click
     S.evalIdx++;
-    const L = scoreWindow(S.samples, tb, T, 'L'), R = scoreWindow(S.samples, tb, T, 'R');
+    const L = scoreWindow(S.samples, tb, T, 'L', k), R = scoreWindow(S.samples, tb, T, 'R', k);
     if (!L || !R) continue;
     const r = { k, t: tb, T, L, R, liveShape: S.shape, liveHand: S.handPref };
     applyMode(r, S.handPref, S.shape);
@@ -224,31 +243,37 @@ function applyMode(r, mode, shape) {
   r.offsetMs = r.still ? null : ok.reduce((a, p) => a + p.by[shape].offsetMs, 0) / ok.length;
 }
 
-function scoreWindow(samples, tb, T, h) {
-  const d0 = CFG.posTau + CFG.speedTau + 17, lo = tb - T / 2 + d0, hi = tb + T / 2 + d0;
-  const w = []; for (let i = samples.length - 1; i >= 0; i--) { const s = samples[i]; if (s.t < lo - 40) break; if (s.t <= hi + 40) w.push(s); }
+function scoreWindow(samples, tb, T, h, kb) {
+  const d = DELAY(), lo = tb - T + d, hi = tb + T + d;
+  const w = []; for (let i = samples.length - 1; i >= 0; i--) { const s = samples[i]; if (s.t < lo) break; if (s.t <= hi) w.push(s); }
   w.reverse();
-  const d = filterDelay(w);
-  const win = w.filter((s) => s.t - d >= tb - T / 2 && s.t - d <= tb + T / 2);
-  if (win.length < 6) return null;
-  let vmax = 0; for (const s of win) vmax = Math.max(vmax, s[h].v);
-  if (vmax < CFG.minPeakSpeed) return { still: true, vmax, delay: d, by: null };
-  const ts = win.map((s) => s.t - d), vs = win.map((s) => s[h].v / vmax);
+  const core = w.filter((s) => Math.abs(s.t - d - tb) <= T / 2);
+  if (core.length < 6) return null;
+  // no movement: hand range in the beat below minRange both up-down and sideways
+  const rng = (key) => { let a = 1e9, b = -1e9; for (const s of core) { a = Math.min(a, s[h][key]); b = Math.max(b, s[h][key]); } return b - a; };
+  const range = Math.max(rng('u'), rng('w'));
+  if (range < CFG.minRange) return { still: true, range, delay: d, by: null };
   const by = {};
   for (const k of SHAPE_KEYS) {
-    const f = SHAPES[k].f;
-    // match: RMS distance to the ideal, locked to the click; 0 % = no better than constant speed
-    let se = 0; for (let i = 0; i < vs.length; i++) se += (vs[i] - f((ts[i] - tb) / T)) ** 2;
-    const err = Math.sqrt(se / vs.length);
-    // timing: lag (within +-T/4) that best aligns the ideal with the measured speed; + = hand late
-    let best = -1e9, lag = 0;
-    for (let tau = -T / 4; tau <= T / 4; tau += 10) {
-      let c = 0; for (let i = 0; i < vs.length; i++) c += vs[i] * (f((ts[i] - tb - tau) / T) - 0.5);
-      if (c > best) { best = c; lag = tau; }
-    }
-    by[k] = { match: Math.max(0, Math.min(1, 1 - err / SHAPES[k].errConst)) * 100, offsetMs: lag, err };
+    const sh = SHAPES[k], half = (sh.span * T) / 2;
+    const win = w.filter((s) => Math.abs(s.t - d - tb) <= half);
+    if (win.length < 6) { by[k] = { match: 0, offsetMs: 0, r: 0, sign: 1 }; continue; }
+    const ts = win.map((s) => s.t - d), m = win.map((s) => s[h][sh.axis]);
+    const corr = (tau) => detrendedCorr(ts, m, ts.map((t) => sh.f((t - tb - tau) / T)));
+    // match: locked to the click; share of the (drift-removed) movement the ideal explains = r^2
+    let r = corr(0); const sign = sh.signFree && r < 0 ? -1 : 1; r *= sign;
+    // timing: lag (within +-T/4) that best aligns the ideal with the measured position; + = hand late
+    let best = -2, lag = 0;
+    for (let tau = -T / 4; tau <= T / 4; tau += 10) { const c = sign * corr(tau); if (c > best) { best = c; lag = tau; } }
+    const pos = r > 0 ? 100 * r * r : 0;
+    // speed match over the one-beat window: RMS distance of v / vmax to fv, 0 % = no better than constant speed
+    const dv = VDELAY(), wv = w.filter((s) => Math.abs(s.t - dv - tb) <= T / 2);
+    let vmax = 0; for (const s of wv) vmax = Math.max(vmax, s[h].v);
+    let se = 0; for (const s of wv) se += (s[h].v / (vmax || 1) - sh.fv((s.t - dv - tb) / T)) ** 2;
+    const spd = wv.length && vmax > 0 ? 100 * Math.max(0, Math.min(1, 1 - Math.sqrt(se / wv.length) / sh.errConst)) : 0;
+    by[k] = { match: CFG.wPos * pos + (1 - CFG.wPos) * spd, pos, spd, offsetMs: lag, r, sign: sh.signFree ? sign * (kb % 2 ? -1 : 1) : 1 };
   }
-  return { still: false, vmax, delay: d, by };
+  return { still: false, range, delay: d, by };
 }
 
 // ---------- live HUD ----------
@@ -257,7 +282,8 @@ const HAND_COL = { R: '#ffb84d', L: '#ff7ab6' }, HAND_RGB = { R: '255,184,77', L
 const scoredHands = () => (S.handPref === 'both' ? ['R', 'L'] : [S.handPref]);
 function updateLegend() {
   const name = { R: 'right hand', L: 'left hand' };
-  document.querySelector('.chartPanel .legend').innerHTML = '<span class="lg target"></span>ideal speed ' +
+  const what = SHAPES[S.shape].axis === 'w' ? 'ideal height' : 'ideal sideways position';
+  document.querySelector('.chartPanel .legend').innerHTML = `<span class="lg target"></span>${what} ` +
     scoredHands().map((h) => `<span class="lg" style="background:${HAND_COL[h]}"></span>${name[h]}`).join(' ');
 }
 const colorFor = (m) => (m == null ? 'rgba(255,255,255,0.3)' : m >= 75 ? '#5ee6c8' : m >= 50 ? '#ffb84d' : '#ff5c7a');
@@ -316,16 +342,16 @@ function drawOverlay(now) {
       g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
     }
   }
-  // speed trails: thick for scored hand(s), thin for the other; colour = hand colour
+  // trails: thick for scored hand(s), thin for the other; colour = hand colour
   const from = now - 1300, sh = scoredHands();
   for (const h of ['L', 'R']) {
     const tr = []; for (let i = S.samples.length - 1; i >= 0 && S.samples[i].t > from; i--) tr.push(S.samples[i]);
     tr.reverse(); if (tr.length < 2) continue;
-    const scored = sh.includes(h), vref = Math.max(...tr.map((x) => x[h].v), CFG.minPeakSpeed);
+    const scored = sh.includes(h);
     for (let i = 1; i < tr.length; i++) {
       const [x1, y1] = map(tr[i - 1][h].x, tr[i - 1][h].y), [x2, y2] = map(tr[i][h].x, tr[i][h].y);
       const a = (1 - (now - tr[i].t) / 1300) * (scored ? 0.9 : 0.45);
-      g.strokeStyle = `rgba(${HAND_RGB[h]},${a})`; g.lineWidth = (scored ? 2 + 9 * tr[i][h].v / vref : 2) * dpr;
+      g.strokeStyle = `rgba(${HAND_RGB[h]},${a})`; g.lineWidth = (scored ? 5 : 2) * dpr;
       g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
     }
   }
@@ -345,30 +371,41 @@ function drawOverlay(now) {
   }
 }
 
+// normalise a series to [0, 1] by its min and max (amplitude is free in the scoring too)
+const norm01 = (a) => { let lo = Infinity, hi = -Infinity; for (const v of a) { lo = Math.min(lo, v); hi = Math.max(hi, v); } const d = hi - lo || 1; return a.map((v) => (v - lo) / d); };
+// measured coordinate for a shape, sign-matched to the ideal for swing (left/right is free)
+function measuredFor(sm, h, shape, d, beats, T) {
+  const sh = SHAPES[shape], m = sm.map((s) => s[h][sh.axis]);
+  if (sh.signFree) {
+    let c = 0, mm = 0; for (const v of m) mm += v; mm /= m.length;
+    sm.forEach((s, i) => { const k = nearestBeat(beats, s.t - d); if (k >= 0) c += (m[i] - mm) * target(s.t - d, beats[k], T, shape, k); });
+    if (c < 0) return norm01(m.map((v) => -v));
+  }
+  return norm01(m);
+}
 function drawMini(now) {
   const c = $('miniChart'); const dpr = sizeCanvas(c); const g = c.getContext('2d'); const W = c.width, H = c.height;
   g.clearRect(0, 0, W, H);
-  const T = 60000 / S.bpm, span = 3 * T, t0 = now - span;
+  const T = 60000 / S.bpm, span = 3 * T, t0 = now - span, sh = SHAPES[S.shape];
   const X = (t) => ((t - t0) / span) * W, Y = (v) => H - 4 * dpr - v * (H - 10 * dpr);
   g.strokeStyle = 'rgba(255,255,255,0.18)'; g.lineWidth = 1 * dpr;
   for (const b of S.beats) if (b > t0 && b < now) { g.beginPath(); g.moveTo(X(b), 0); g.lineTo(X(b), H); g.stroke(); }
-  // ideal
+  // ideal position, scaled to the chart height
   g.strokeStyle = '#5ee6c8'; g.lineWidth = 2 * dpr; g.beginPath(); let started = false;
   for (let px = 0; px <= W; px += 2 * dpr) {
-    const t = t0 + (px / W) * span; let k = -1, best = 1e12;
-    for (let i = S.beats.length - 1; i >= 0; i--) { const d = Math.abs(S.beats[i] - t); if (d < best) { best = d; k = i; } if (S.beats[i] < t - T) break; }
-    if (k < 0) continue; const y = Y(target(t, S.beats[k], T));
+    const t = t0 + (px / W) * span, k = nearestBeat(S.beats, t);
+    if (k < 0) continue; const y = Y((target(t, S.beats[k], T, S.shape, k) - sh.lo) / (sh.hi - sh.lo));
     started ? g.lineTo(px, y) : g.moveTo(px, y); started = true;
   }
   g.stroke();
-  // measured speed of each scored hand, normalized by its own max over the shown span, shifted back by the filter delay
+  // measured position of each scored hand, scaled to its own range over the shown span, shifted back by the filter delay
   const sm = []; for (let i = S.samples.length - 1; i >= 0 && S.samples[i].t > t0; i--) sm.push(S.samples[i]);
   sm.reverse(); if (sm.length < 2) return;
-  const d = filterDelay(sm);
+  const d = DELAY();
   for (const h of scoredHands()) {
-    const vmax = Math.max(...sm.map((s) => s[h].v), CFG.minPeakSpeed);
+    const m = measuredFor(sm, h, S.shape, d, S.beats, T);
     g.strokeStyle = HAND_COL[h]; g.lineWidth = 2.5 * dpr; g.beginPath();
-    sm.forEach((s, i) => { const x = X(s.t - d), y = Y(s[h].v / vmax); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke();
+    sm.forEach((s, i) => { const x = X(s.t - d), y = Y(m[i]); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke();
   }
 }
 
@@ -585,16 +622,17 @@ function drawAnalysis(onlyCursor = false) {
     const r = s.sel; if (!r) return; const T = r.T, lo = r.t - T, hi = r.t + T;
     const hands = r.hand === 'both' ? ['R', 'L'] : [r.hand], nm = { R: 'right', L: 'left' };
     const desc = hands.map((h) => `<span style="color:${HAND_COL[h]}">${nm[h]}</span> ${r[h].still ? 'no movement' : Math.round(r[h].by[s.shape].match) + '% · ' + Math.round(r[h].by[s.shape].offsetMs) + ' ms'}`).join(' · ');
-    $('detailTitle').innerHTML = `Beat at ${((r.t - s.t0) / 1000).toFixed(1)} s <small class="muted">${desc} · ideal speed in teal, ±1 beat</small>`;
+    $('detailTitle').innerHTML = `Beat at ${((r.t - s.t0) / 1000).toFixed(1)} s <small class="muted">${desc} · ideal ${SHAPES[s.shape].axis === 'w' ? 'height' : 'sideways position'} in teal, ±1 beat</small>`;
     const X = (t) => ((t - lo) / (hi - lo)) * W, Y = (v) => H - 6 * dpr - v * (H - 14 * dpr);
     g.strokeStyle = 'rgba(255,255,255,0.25)'; g.lineWidth = dpr; for (const b of [r.t - T, r.t, r.t + T]) { g.beginPath(); g.moveTo(X(b), 0); g.lineTo(X(b), H); g.stroke(); }
     g.strokeStyle = '#5ee6c8'; g.lineWidth = 2 * dpr; g.beginPath();
-    for (let px = 0; px <= W; px += 2 * dpr) { const t = lo + (px / W) * (hi - lo); const k = Math.round((t - r.t) / T); const y = Y(target(t, r.t + k * T, T, s.shape)); px ? g.lineTo(px, y) : g.moveTo(px, y); } g.stroke();
+    const shp = SHAPES[s.shape];
+    for (let px = 0; px <= W; px += 2 * dpr) { const t = lo + (px / W) * (hi - lo); const k = Math.round((t - r.t) / T); const y = Y((target(t, r.t + k * T, T, s.shape, r.k + k) - shp.lo) / (shp.hi - shp.lo)); px ? g.lineTo(px, y) : g.moveTo(px, y); } g.stroke();
     for (const h of hands) {
-      const d = r[h].delay || 0, sm = s.samples.filter((x) => x.t - d >= lo && x.t - d <= hi);
-      const vmax = r[h].vmax || Math.max(...sm.map((x) => x[h].v), 1e-6);
+      const d = r[h].delay || 0, sm = s.samples.filter((x) => x.t - d >= lo && x.t - d <= hi); if (sm.length < 2) continue;
+      const m = measuredFor(sm, h, s.shape, d, s.beats, T);
       g.strokeStyle = HAND_COL[h]; g.lineWidth = 2.5 * dpr; g.beginPath();
-      sm.forEach((x, i) => { const px = X(x.t - d), py = Y(Math.min(1.3, x[h].v / vmax)); i ? g.lineTo(px, py) : g.moveTo(px, py); }); g.stroke();
+      sm.forEach((x, i) => { const px = X(x.t - d), py = Y(m[i]); i ? g.lineTo(px, py) : g.moveTo(px, py); }); g.stroke();
     }
   }
 }
@@ -605,10 +643,9 @@ function drawPlaybackOverlay() {
   const map = coverMap(c.width, c.height, pb.videoWidth, pb.videoHeight, true);
   const now = s.t0 + pb.currentTime * 1000;
   const tr = s.samples.filter((x) => x.t > now - 1300 && x.t <= now); if (tr.length < 2) return;
-  const vref = Math.max(...tr.map((x) => x.v), CFG.minPeakSpeed);
   for (let i = 1; i < tr.length; i++) {
     const [x1, y1] = map(tr[i - 1].hx, tr[i - 1].hy), [x2, y2] = map(tr[i].hx, tr[i].hy); const age = (now - tr[i].t) / 1300;
-    g.strokeStyle = `rgba(255,184,77,${(1 - age) * 0.9})`; g.lineWidth = (1.5 + 6 * tr[i].v / vref) * dpr; g.lineCap = 'round';
+    g.strokeStyle = `rgba(255,184,77,${(1 - age) * 0.9})`; g.lineWidth = 4 * dpr; g.lineCap = 'round';
     g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
   }
   const l = tr[tr.length - 1]; const [x, y] = map(l.hx, l.hy); g.beginPath(); g.arc(x, y, 16 * dpr, 0, 7); g.strokeStyle = '#5ee6c8'; g.lineWidth = 3 * dpr; g.stroke();
@@ -618,10 +655,10 @@ function exportCSV() {
   const s = S.session; if (!s) return;
   const f = (x, n) => (x == null ? '' : x.toFixed(n));
   const head = ['beat', 'time_s', 'counted', 'live_shape', 'live_hand'];
-  for (const h of ['right', 'left']) for (const k of SHAPE_KEYS) head.push(`${h}_${k}_match_pct`, `${h}_${k}_timing_ms`);
+  for (const h of ['right', 'left']) for (const k of SHAPE_KEYS) head.push(`${h}_${k}_match_pct`, `${h}_${k}_position_pct`, `${h}_${k}_speed_pct`, `${h}_${k}_timing_ms`);
   const rows = [head.join(',')];
   s.results.forEach((r, i) => { const row = [i + 1, ((r.t - s.t0) / 1000).toFixed(3), r.counted ? 1 : 0, r.liveShape, r.liveHand];
-    for (const h of ['R', 'L']) for (const k of SHAPE_KEYS) row.push(r[h].still ? '' : f(r[h].by[k].match, 1), r[h].still ? '' : f(r[h].by[k].offsetMs, 0));
+    for (const h of ['R', 'L']) for (const k of SHAPE_KEYS) { const b = r[h].still ? null : r[h].by[k]; row.push(b ? f(b.match, 1) : '', b ? f(b.pos, 1) : '', b ? f(b.spd, 1) : '', b ? f(b.offsetMs, 0) : ''); }
     rows.push(row.join(',')); });
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv' })); a.download = 'trackbeat_beats.csv'; a.click();
 }
@@ -634,7 +671,7 @@ $('bpmDown').onclick = () => setBpm(S.bpm - (S.bpm > 100 ? 4 : 2));
 $('bpmUp').onclick = () => setBpm(S.bpm + (S.bpm >= 100 ? 4 : 2));
 $('btnMetro').onclick = (e) => { S.clickOn = !S.clickOn; e.target.textContent = S.clickOn ? 'Click on' : 'Click off'; e.target.classList.toggle('on', S.clickOn); };
 function setShape(k) {
-  S.shape = k; $('btnShape').textContent = 'Ideal: ' + SHAPES[k].name.toLowerCase();
+  S.shape = k; $('btnShape').textContent = 'Ideal: ' + SHAPES[k].name.toLowerCase(); updateLegend();
 }
 $('btnShape').onclick = () => setShape(SHAPE_KEYS[(SHAPE_KEYS.indexOf(S.shape) + 1) % SHAPE_KEYS.length]);
 setShape(S.shape);

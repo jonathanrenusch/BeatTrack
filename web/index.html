@@ -22,7 +22,7 @@
   <div class="brand">
     <div class="logo"><svg viewBox="0 0 64 64"><path d="M6 14 C 18 62, 46 62, 58 14" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><circle cx="32" cy="49" r="6" fill="currentColor"/></svg></div>
     <h1>TrackBeat</h1>
-    <p>Live feedback on how your beat hand moves with the metronome.<br>Ideal: the speed of a ball swinging in a bowl, fastest exactly on the click.</p>
+    <p>Live feedback on how your beat hand moves with the metronome.<br>Ideal: where your hand should be over each beat, e.g. lowest point exactly on the click.</p>
   </div>
   <div class="startButtons">
     <button id="btnLive" class="primary">Start camera</button>
@@ -60,7 +60,7 @@
 
   <div class="chartPanel glass">
     <canvas id="miniChart"></canvas>
-    <div class="legend"><span class="lg target"></span>ideal speed <span class="lg meas"></span>your hand</div>
+    <div class="legend"><span class="lg target"></span>ideal position <span class="lg meas"></span>your hand</div>
   </div>
 
   <footer class="bottombar">
@@ -87,7 +87,7 @@
       <div class="anaCharts">
         <h3>Match per beat <small class="muted">tap a bar to jump there · dashed = warm-up / stopping, not counted</small></h3>
         <canvas id="timeline"></canvas>
-        <h3>Timing per beat <small class="muted">speed peak vs click, ms (+ = late)</small></h3>
+        <h3>Timing per beat <small class="muted">position vs click, ms (+ = late)</small></h3>
         <canvas id="offsetChart"></canvas>
         <h3 id="detailTitle">Beat detail</h3>
         <canvas id="detailChart"></canvas>
