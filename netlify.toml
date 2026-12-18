@@ -1,0 +1,9 @@
+# Netlify: publish the static web app as-is (no build step)
+[build]
+  publish = "web"
+  command = ""
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Permissions-Policy = "camera=(self), microphone=(self)"
